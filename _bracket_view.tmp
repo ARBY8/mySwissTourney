@@ -1,0 +1,131 @@
+.view-toggle {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.view-btn {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  padding: 8px 10px;
+  border-radius: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.view-btn.active {
+  background: var(--accent);
+  color: white;
+  border-color: transparent;
+}
+
+.bracket-view {
+  display: none;
+  flex: 1;
+  min-height: 0;
+}
+
+.bracket-view.active {
+  display: block;
+}
+
+.bracket.bracket-view.active {
+  display: grid;
+}
+
+.bracket.bracket-view {
+  display: none;
+}
+
+.bracket-stage {
+  background: radial-gradient(circle at top, #15110f 0%, #0e0b0a 50%, #0a0908 100%);
+  border-radius: 16px;
+  padding: 16px;
+  min-height: 520px;
+  overflow-x: auto;
+  border: 1px solid #2a211b;
+}
+
+.stage-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(180px, 1fr));
+  gap: 16px;
+}
+
+.stage-column {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  position: relative;
+}
+
+.stage-column h3 {
+  margin: 0;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: #bfb5aa;
+}
+
+.stage-match {
+  position: relative;
+  background: #15110f;
+  border: 1px solid #332821;
+  border-radius: 10px;
+  padding: 10px;
+  color: #f2ece6;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.stage-match::after {
+  content: "";
+  position: absolute;
+  right: -10px;
+  top: 50%;
+  width: 10px;
+  height: 1px;
+  background: #3a2d25;
+}
+
+.stage-team {
+  display: grid;
+  grid-template-columns: 1fr 42px;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.stage-team span {
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.stage-score {
+  width: 100%;
+  border: 1px solid #3a2d25;
+  border-radius: 999px;
+  padding: 3px 6px;
+  text-align: center;
+  font-weight: 700;
+  background: #0c0a09;
+  color: #f2ece6;
+}
+
+.stage-score:disabled {
+  background: #15110f;
+  color: #847a70;
+}
+
+.stage-meta {
+  font-size: 0.7rem;
+  color: #9a9086;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}

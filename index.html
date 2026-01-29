@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Swiss Tourney Builder</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="app-header">
+      <div class="header-row">
+        <div>
+          <h1>Swiss Tournament Builder</h1>
+          <p>16-team, 5-round Swiss bracket with live updates.</p>
+        </div>
+        <div class="theme-toggle">
+          <span>Dark mode</span>
+          <label class="switch" aria-label="Toggle dark mode">
+            <input id="theme-toggle" type="checkbox" />
+            <span class="slider"></span>
+          </label>
+        </div>
+      </div>
+    </header>
+
+    <main class="app-shell">
+      <section class="panel panel-left">
+        <div class="panel-header">
+          <h2>Teams</h2>
+          <button id="add-team" class="btn">Add team</button>
+        </div>
+        <div id="teams-list" class="list"></div>
+        <p class="hint">Up to 16 teams. Edit names inline.</p>
+      </section>
+
+      <section class="panel panel-center">
+        <div class="panel-header">
+          <h2>Swiss Stage</h2>
+          <span class="subtle">5 rounds · 16 teams</span>
+        </div>
+        <div id="bracket-box" class="bracket"></div>
+      </section>
+
+      <section class="panel panel-right">
+        <div class="panel-header">
+          <h2>Insights</h2>
+          <span class="subtle">Live updates</span>
+        </div>
+        <div class="tabs">
+          <button class="tab-btn" data-tab="tiebreakers">
+            Tiebreakers
+          </button>
+          <button class="tab-btn active" data-tab="standings">Standings</button>
+        </div>
+        <div class="tab-content" id="tab-tiebreakers">
+          <div class="panel-header">
+            <h3>Order = priority</h3>
+          </div>
+          <div id="tiebreakers-list" class="list"></div>
+          <p class="hint">Drag with buttons to reorder. Toggle to enable.</p>
+        </div>
+        <div class="tab-content active" id="tab-standings">
+          <div class="standings-table">
+            <div class="standings-row standings-header">
+              <span>Team</span>
+              <span>Record</span>
+              <span>Buchholz</span>
+              <span>Game Diff</span>
+            </div>
+            <div id="standings-body" class="standings-body"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <script src="./app.js"></script>
+  </body>
+</html>
