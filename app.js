@@ -269,84 +269,132 @@ const compareTeams = (aId, bId, stats) => {
   return a.team.name.localeCompare(b.team.name);
 };
 
-const pairSwissTeams = (teams, stats, rounds) => {
-  const ordered = [...teams].sort((a, b) => compareTeams(a.id, b.id, stats));
-  if (ordered.length % 2 === 1) {
-    return { ok: false, pairings: [], reason: "uneven_team_count" };
+const getRecordKey = (teamId, stats) => {
+  const record = stats.get(teamId) || { wins: 0, losses: 0, draws: 0 };
+  return `${record.wins}-${record.losses}-${record.draws}`;
+};
+
+const canPairTeams = (teamA, teamB, playedPairs) => {
+  if (isBye(teamA) || isBye(teamB)) return true;
+  return !playedPairs.has(normalizePairKey(teamA.id, teamB.id));
+};
+
+const pairInsideOutGroup = (teams, playedPairs) => {
+  if (teams.length % 2 === 1) {
+    return {
+      ok: false,
+      pairings: [],
+      reason: "uneven_group_count",
+    };
   }
 
-  const rankById = new Map(ordered.map((team, index) => [team.id, index]));
-  const playedPairs = buildPlayedPairsSet(rounds);
-  const deadStates = new Set();
+  const pairings = [];
+  const usedTeamIds = new Set();
+  const splitIndex = Math.floor(teams.length / 2);
 
-  const getRecordKey = (teamId) => {
-    const record = stats.get(teamId) || { wins: 0, losses: 0, draws: 0 };
-    return `${record.wins}-${record.losses}-${record.draws}`;
-  };
+  for (let leftIndex = splitIndex - 1; leftIndex >= 0; leftIndex -= 1) {
+    const teamA = teams[leftIndex];
+    if (!teamA || usedTeamIds.has(teamA.id)) continue;
 
-  const canPairTeams = (teamA, teamB) => {
-    if (isBye(teamA) || isBye(teamB)) return true;
-    return !playedPairs.has(normalizePairKey(teamA.id, teamB.id));
-  };
-
-  const compareCandidates = (teamA, candidateA, candidateB) => {
-    const teamARecord = getRecordKey(teamA.id);
-    const sameRecordA = getRecordKey(candidateA.id) === teamARecord ? 1 : 0;
-    const sameRecordB = getRecordKey(candidateB.id) === teamARecord ? 1 : 0;
-    if (sameRecordA !== sameRecordB) return sameRecordB - sameRecordA;
-
-    const rankA = rankById.get(candidateA.id) ?? Number.MAX_SAFE_INTEGER;
-    const rankB = rankById.get(candidateB.id) ?? Number.MAX_SAFE_INTEGER;
-    if (rankA !== rankB) return rankB - rankA;
-
-    const seedA = getSeed(candidateA);
-    const seedB = getSeed(candidateB);
-    if (seedA !== seedB) return seedA - seedB;
-
-    const nameCompare = candidateA.name.localeCompare(candidateB.name);
-    if (nameCompare !== 0) return nameCompare;
-    return candidateA.id.localeCompare(candidateB.id);
-  };
-
-  const getStateKey = (remaining) =>
-    remaining
-      .map((team) => team.id)
-      .sort()
-      .join("|");
-
-  const search = (remaining, pairings) => {
-    if (remaining.length === 0) {
-      return pairings;
+    let selectedOpponent = null;
+    for (let rightIndex = splitIndex; rightIndex < teams.length; rightIndex += 1) {
+      const teamB = teams[rightIndex];
+      if (!teamB || usedTeamIds.has(teamB.id)) continue;
+      if (!canPairTeams(teamA, teamB, playedPairs)) continue;
+      selectedOpponent = teamB;
+      break;
     }
 
-    const stateKey = getStateKey(remaining);
-    if (deadStates.has(stateKey)) {
-      return null;
+    if (!selectedOpponent) {
+      const remainingTeams = teams.filter((team) => !usedTeamIds.has(team.id));
+      return {
+        ok: false,
+        pairings: [],
+        reason: remainingTeams.length === 2 ? "final_rematch" : "inside_pairing_failed",
+      };
     }
 
-    const [teamA, ...others] = remaining;
-    const candidates = others
-      .filter((candidate) => canPairTeams(teamA, candidate))
-      .sort((a, b) => compareCandidates(teamA, a, b));
-
-    for (const teamB of candidates) {
-      const nextRemaining = others.filter((team) => team.id !== teamB.id);
-      const result = search(nextRemaining, [...pairings, { teamA, teamB }]);
-      if (result) {
-        return result;
-      }
-    }
-
-    deadStates.add(stateKey);
-    return null;
-  };
-
-  const pairings = search(ordered, []);
-  if (!pairings) {
-    return { ok: false, pairings: [], reason: "no_rematch_solution" };
+    usedTeamIds.add(teamA.id);
+    usedTeamIds.add(selectedOpponent.id);
+    pairings.push({ teamA, teamB: selectedOpponent });
   }
 
   return { ok: true, pairings };
+};
+
+const getPairingErrorMessage = (reason) => {
+  if (reason === "final_rematch") {
+    return "Pairing error (REMATCH_BLOCKED): the last available inside pairing would be a rematch.";
+  }
+  if (reason === "inside_pairing_failed") {
+    return "Pairing error (INSIDE_PAIRING_FAILED): no inside-first opponent is available without causing a rematch.";
+  }
+  if (reason === "uneven_team_count" || reason === "uneven_group_count") {
+    return "Pairing error (UNEVEN_GROUP): an unmatched team is left over after inside-first grouping.";
+  }
+  return "Pairing error (PAIRING_FAILED): no rematch-free inside-first pairing is possible with current results.";
+};
+
+const pairSwissTeams = (teams, stats, rounds) => {
+  const ordered = [...teams].sort((a, b) => compareTeams(a.id, b.id, stats));
+  if (ordered.length % 2 === 1) {
+    return {
+      ok: false,
+      pairings: [],
+      reason: "uneven_team_count",
+      errorMessage: getPairingErrorMessage("uneven_team_count"),
+    };
+  }
+
+  const playedPairs = buildPlayedPairsSet(rounds);
+  const groups = [];
+  ordered.forEach((team) => {
+    const recordKey = getRecordKey(team.id, stats);
+    const currentGroup = groups[groups.length - 1];
+    if (!currentGroup || currentGroup.recordKey !== recordKey) {
+      groups.push({ recordKey, teams: [team] });
+      return;
+    }
+    currentGroup.teams.push(team);
+  });
+
+  const allPairings = [];
+  let carriedTeam = null;
+
+  for (let index = 0; index < groups.length; index += 1) {
+    const group = groups[index];
+    const combinedTeams = carriedTeam
+      ? [carriedTeam, ...group.teams].sort((a, b) => compareTeams(a.id, b.id, stats))
+      : [...group.teams];
+
+    carriedTeam = null;
+    if (combinedTeams.length % 2 === 1) {
+      carriedTeam = combinedTeams.pop();
+    }
+
+    const result = pairInsideOutGroup(combinedTeams, playedPairs);
+    if (!result.ok) {
+      return {
+        ok: false,
+        pairings: [],
+        reason: result.reason,
+        errorMessage: getPairingErrorMessage(result.reason),
+      };
+    }
+
+    allPairings.push(...result.pairings);
+  }
+
+  if (carriedTeam) {
+    return {
+      ok: false,
+      pairings: [],
+      reason: "uneven_group_count",
+      errorMessage: getPairingErrorMessage("uneven_group_count"),
+    };
+  }
+
+  return { ok: true, pairings: allPairings };
 };
 
 const isMatchComplete = (match) => {
@@ -371,9 +419,6 @@ const createPlaceholderMatches = (roundNumber, matchCount = MAX_TEAMS / 2) =>
     scoreA: "",
     scoreB: "",
   }));
-
-const PAIRING_ERROR_MESSAGE =
-  "No rematch-free pairing is possible with current results.";
 
 const generateRounds = () => {
   const baseTeams = getBaseTeams();
@@ -423,7 +468,9 @@ const generateRounds = () => {
             matches: createPlaceholderMatches(round, Math.floor(ordered.length / 2)),
             completed: false,
             locked: true,
-            pairingError: PAIRING_ERROR_MESSAGE,
+            pairingError:
+              pairingResult.errorMessage ||
+              getPairingErrorMessage(pairingResult.reason),
           });
           canPair = false;
           continue;
@@ -491,7 +538,9 @@ const generateRounds = () => {
         matches: createPlaceholderMatches(round, desiredMatches),
         completed: false,
         locked: true,
-        pairingError: PAIRING_ERROR_MESSAGE,
+        pairingError:
+          pairingResult.errorMessage ||
+          getPairingErrorMessage(pairingResult.reason),
       });
       canPair = false;
       continue;
