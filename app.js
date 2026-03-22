@@ -269,70 +269,68 @@ const compareTeams = (aId, bId, stats) => {
   return a.team.name.localeCompare(b.team.name);
 };
 
-const getRecordKey = (teamId, stats) => {
-  const record = stats.get(teamId) || { wins: 0, losses: 0, draws: 0 };
-  return `${record.wins}-${record.losses}-${record.draws}`;
+const getTeamRecord = (teamId, stats) =>
+  stats.get(teamId) || { wins: 0, losses: 0, draws: 0 };
+
+const createPairingScore = (overrides = {}) => ({
+  rematches: 0,
+  recordGap: 0,
+  rankSpread: 0,
+  ...overrides,
+});
+
+const addPairingScores = (left, right) =>
+  createPairingScore({
+    rematches: left.rematches + right.rematches,
+    recordGap: left.recordGap + right.recordGap,
+    rankSpread: left.rankSpread + right.rankSpread,
+  });
+
+const comparePairingScores = (left, right) => {
+  if (left.rematches !== right.rematches) {
+    return left.rematches - right.rematches;
+  }
+  if (left.recordGap !== right.recordGap) {
+    return left.recordGap - right.recordGap;
+  }
+  if (left.rankSpread !== right.rankSpread) {
+    return left.rankSpread - right.rankSpread;
+  }
+  return 0;
 };
 
-const canPairTeams = (teamA, teamB, playedPairs) => {
-  if (isBye(teamA) || isBye(teamB)) return true;
-  return !playedPairs.has(normalizePairKey(teamA.id, teamB.id));
-};
+const getPairingCost = (teamA, teamB, stats, playedPairs, teamIndices) => {
+  const rankSpread = Math.abs(teamIndices.get(teamA.id) - teamIndices.get(teamB.id));
 
-const pairInsideOutGroup = (teams, playedPairs) => {
-  if (teams.length % 2 === 1) {
-    return {
-      ok: false,
-      pairings: [],
-      reason: "uneven_group_count",
-    };
+  if (isBye(teamA) || isBye(teamB)) {
+    return createPairingScore({ rankSpread });
   }
 
-  const pairings = [];
-  const usedTeamIds = new Set();
-  const splitIndex = Math.floor(teams.length / 2);
-
-  for (let leftIndex = splitIndex - 1; leftIndex >= 0; leftIndex -= 1) {
-    const teamA = teams[leftIndex];
-    if (!teamA || usedTeamIds.has(teamA.id)) continue;
-
-    let selectedOpponent = null;
-    for (let rightIndex = splitIndex; rightIndex < teams.length; rightIndex += 1) {
-      const teamB = teams[rightIndex];
-      if (!teamB || usedTeamIds.has(teamB.id)) continue;
-      if (!canPairTeams(teamA, teamB, playedPairs)) continue;
-      selectedOpponent = teamB;
-      break;
-    }
-
-    if (!selectedOpponent) {
-      const remainingTeams = teams.filter((team) => !usedTeamIds.has(team.id));
-      return {
-        ok: false,
-        pairings: [],
-        reason: remainingTeams.length === 2 ? "final_rematch" : "inside_pairing_failed",
-      };
-    }
-
-    usedTeamIds.add(teamA.id);
-    usedTeamIds.add(selectedOpponent.id);
-    pairings.push({ teamA, teamB: selectedOpponent });
-  }
-
-  return { ok: true, pairings };
+  const recordA = getTeamRecord(teamA.id, stats);
+  const recordB = getTeamRecord(teamB.id, stats);
+  return createPairingScore({
+    rematches: playedPairs.has(normalizePairKey(teamA.id, teamB.id)) ? 1 : 0,
+    recordGap:
+      Math.abs(recordA.wins - recordB.wins) +
+      Math.abs(recordA.losses - recordB.losses) +
+      Math.abs(recordA.draws - recordB.draws),
+    rankSpread,
+  });
 };
+
+const getPairingWarningMessage = (rematchCount) =>
+  `Pairing warning (FORCED_REMATCH): ${rematchCount} rematch${
+    rematchCount === 1 ? " is" : "es are"
+  } unavoidable with the current results.`;
 
 const getPairingErrorMessage = (reason) => {
-  if (reason === "final_rematch") {
-    return "Pairing error (REMATCH_BLOCKED): the last available inside pairing would be a rematch.";
-  }
-  if (reason === "inside_pairing_failed") {
-    return "Pairing error (INSIDE_PAIRING_FAILED): no inside-first opponent is available without causing a rematch.";
-  }
   if (reason === "uneven_team_count" || reason === "uneven_group_count") {
-    return "Pairing error (UNEVEN_GROUP): an unmatched team is left over after inside-first grouping.";
+    return "Pairing error (UNEVEN_GROUP): an unmatched team is left over after Swiss pairing.";
   }
-  return "Pairing error (PAIRING_FAILED): no rematch-free inside-first pairing is possible with current results.";
+  if (reason === "pairing_search_failed") {
+    return "Pairing error (PAIRING_SEARCH_FAILED): an optimal Swiss pairing could not be constructed.";
+  }
+  return "Pairing error (PAIRING_FAILED): Swiss pairing could not be constructed.";
 };
 
 const pairSwissTeams = (teams, stats, rounds) => {
@@ -347,54 +345,79 @@ const pairSwissTeams = (teams, stats, rounds) => {
   }
 
   const playedPairs = buildPlayedPairsSet(rounds);
-  const groups = [];
-  ordered.forEach((team) => {
-    const recordKey = getRecordKey(team.id, stats);
-    const currentGroup = groups[groups.length - 1];
-    if (!currentGroup || currentGroup.recordKey !== recordKey) {
-      groups.push({ recordKey, teams: [team] });
-      return;
+  const teamIndices = new Map(
+    ordered.map((team, index) => [team.id, index])
+  );
+  const fullMask = (1 << ordered.length) - 1;
+  const memo = new Map();
+
+  const search = (usedMask) => {
+    if (usedMask === fullMask) {
+      return { score: createPairingScore(), pairings: [] };
     }
-    currentGroup.teams.push(team);
-  });
-
-  const allPairings = [];
-  let carriedTeam = null;
-
-  for (let index = 0; index < groups.length; index += 1) {
-    const group = groups[index];
-    const combinedTeams = carriedTeam
-      ? [carriedTeam, ...group.teams].sort((a, b) => compareTeams(a.id, b.id, stats))
-      : [...group.teams];
-
-    carriedTeam = null;
-    if (combinedTeams.length % 2 === 1) {
-      carriedTeam = combinedTeams.pop();
+    if (memo.has(usedMask)) {
+      return memo.get(usedMask);
     }
 
-    const result = pairInsideOutGroup(combinedTeams, playedPairs);
-    if (!result.ok) {
-      return {
-        ok: false,
-        pairings: [],
-        reason: result.reason,
-        errorMessage: getPairingErrorMessage(result.reason),
+    let firstIndex = 0;
+    while (usedMask & (1 << firstIndex)) {
+      firstIndex += 1;
+    }
+
+    let bestResult = null;
+    for (let secondIndex = firstIndex + 1; secondIndex < ordered.length; secondIndex += 1) {
+      if (usedMask & (1 << secondIndex)) continue;
+
+      const pairing = {
+        teamA: ordered[firstIndex],
+        teamB: ordered[secondIndex],
       };
+      const pairScore = getPairingCost(
+        pairing.teamA,
+        pairing.teamB,
+        stats,
+        playedPairs,
+        teamIndices
+      );
+      const nextMask = usedMask | (1 << firstIndex) | (1 << secondIndex);
+      const nextResult = search(nextMask);
+      if (!nextResult) continue;
+
+      const totalScore = addPairingScores(pairScore, nextResult.score);
+      const candidate = {
+        score: totalScore,
+        pairings: [pairing, ...nextResult.pairings],
+      };
+      if (
+        !bestResult ||
+        comparePairingScores(candidate.score, bestResult.score) < 0
+      ) {
+        bestResult = candidate;
+      }
     }
 
-    allPairings.push(...result.pairings);
-  }
+    memo.set(usedMask, bestResult);
+    return bestResult;
+  };
 
-  if (carriedTeam) {
+  const result = search(0);
+  if (!result) {
     return {
       ok: false,
       pairings: [],
-      reason: "uneven_group_count",
-      errorMessage: getPairingErrorMessage("uneven_group_count"),
+      reason: "pairing_search_failed",
+      errorMessage: getPairingErrorMessage("pairing_search_failed"),
     };
   }
 
-  return { ok: true, pairings: allPairings };
+  return {
+    ok: true,
+    pairings: result.pairings,
+    warningMessage:
+      result.score.rematches > 0
+        ? getPairingWarningMessage(result.score.rematches)
+        : "",
+  };
 };
 
 const isMatchComplete = (match) => {
@@ -434,6 +457,7 @@ const generateRounds = () => {
         ordered.push(getSingleBye());
       }
       const matches = [];
+      let pairingWarning = "";
       if (ordered.length === MAX_TEAMS && isBuchholzEnabled()) {
         for (let i = 0; i < MAX_TEAMS / 2; i += 1) {
           const teamA = ordered[i];
@@ -475,6 +499,7 @@ const generateRounds = () => {
           canPair = false;
           continue;
         }
+        pairingWarning = pairingResult.warningMessage || "";
         pairingResult.pairings.forEach((match) => {
           const { aScore, bScore } = getMatchScores(
             round,
@@ -486,7 +511,13 @@ const generateRounds = () => {
       }
 
       const completed = matches.every((match) => isMatchComplete(match));
-      rounds.push({ round, matches, completed, locked: false });
+      rounds.push({
+        round,
+        matches,
+        completed,
+        locked: false,
+        pairingWarning,
+      });
       if (!completed) {
         canPair = false;
       }
@@ -554,7 +585,13 @@ const generateRounds = () => {
       return { ...match, scoreA: aScore, scoreB: bScore };
     });
     const completed = matches.every((match) => isMatchComplete(match));
-    rounds.push({ round, matches, completed, locked: false });
+    rounds.push({
+      round,
+      matches,
+      completed,
+      locked: false,
+      pairingWarning: pairingResult.warningMessage || "",
+    });
     if (!completed) {
       canPair = false;
     }
@@ -662,6 +699,8 @@ const renderBoxBracket = (rounds) => {
     status.className = "round-status";
     if (round.pairingError) {
       status.textContent = round.pairingError;
+    } else if (round.pairingWarning) {
+      status.textContent = round.pairingWarning;
     } else if (round.locked) {
       status.textContent = `Complete Round ${round.round - 1} to unlock.`;
     } else if (!round.completed) {
